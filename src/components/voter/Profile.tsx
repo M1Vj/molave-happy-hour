@@ -29,7 +29,7 @@ export function Profile({ data, ballot, saving, submit, cancel, retry }: {
         {invalid && <>{empty ? empty.title + " has no eligible nominees." : "There are no awards for this role."}
           {" "}Please contact the organizer.<button type="button" onClick={retry}>Retry</button></>}
       </div></ErrorBox></div>}
-    <label>Room no.
+    <label>Your current Room
       <select required id="room" value={room} aria-invalid={validate && !validRoom} onChange={e => setRoom(e.target.value)}>
         <option value="">Select your room</option>
         {[...data.settings.rooms].sort(natural).map(r => <option key={r} value={r}>Room {r}</option>)}
