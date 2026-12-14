@@ -144,7 +144,13 @@ h1[tabindex]:focus, .role-options input:focus-visible { outline: none; box-shado
 .question p { font-size: .875rem; line-height: 1.35; color: var(--secondary); }
 .rule-line { color: var(--secondary); font-weight: 550; }
 .unpinned .filters, .hide-sticky-bar .bar { position: static; }
-.filters { top: var(--progress-height, 132px); padding: 10px 0 4px; display: grid; gap: 4px; z-index: 2; }
+.filters {
+  top: var(--progress-height, 132px); padding: 10px 0 4px; display: grid; gap: 4px; z-index: 2;
+  border-bottom: var(--rule);
+  transition: transform 160ms ease-out, opacity 140ms ease-out;
+}
+.filters.hidden { transform: translateY(calc(-100% - 8px)); opacity: 0; pointer-events: none; }
+.unpinned .filters.hidden { transform: none; opacity: 1; pointer-events: auto; }
 .rooms, .rooms > div { display: flex; align-items: center; gap: 4px; }
 .rooms > div { overflow-x: auto; scrollbar-width: none; padding: 4px; scroll-padding: 4px; }
 .rooms button { gap: 4px; padding: 4px 8px; flex: none; }

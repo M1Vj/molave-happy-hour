@@ -62,7 +62,9 @@ export function Picker({ data, ballot, categories, editing, back, choose, advanc
   const [searchKey, resetSearch] = useState(0);
   const [staged, stage] = useState<Answer | undefined>(ballot.answers[category.id]);
   const [announcement, announce] = useState("");
+  const [filtersHidden, setFiltersHidden] = useState(false);
   const shell = useRef<HTMLElement>(null);
+  const filtersRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = shell.current!;
     const bar = el.querySelector<HTMLElement>(".bar")!;
@@ -71,10 +73,8 @@ export function Picker({ data, ballot, categories, editing, back, choose, advanc
     const viewport = window.visualViewport;
     function measure() {
       const height = viewport?.height || innerHeight;
-      const pinned = top.offsetHeight + (filters?.offsetHeight || 0);
       const keyboard = innerHeight - height > 120;
-      const unpinFilters = keyboard || height < 640 || pinned + bar.offsetHeight > height * .48;
-      el.classList.toggle("unpinned", unpinFilters);
+      el.classList.toggle("unpinned", keyboard);
       el.classList.toggle("hide-sticky-bar", keyboard || bar.offsetHeight > height * .35);
       el.style.setProperty("--progress-height", top.offsetHeight + "px");
       document.documentElement.style.setProperty("--progress-inset", (top.offsetHeight + 12) + "px");
@@ -90,6 +90,27 @@ export function Picker({ data, ballot, categories, editing, back, choose, advanc
       document.documentElement.style.removeProperty("--progress-inset");
       document.documentElement.style.removeProperty("--ballot-inset");
     };
+  }, []);
+  useEffect(() => {
+    let lastY = window.scrollY;
+    function onScroll() {
+      const y = Math.max(0, window.scrollY);
+      const delta = y - lastY;
+      if (y <= 24 || filtersRef.current?.contains(document.activeElement)) {
+        setFiltersHidden(false);
+        lastY = y;
+        return;
+      }
+      if (delta > 10 && y > 64) {
+        setFiltersHidden(true);
+        lastY = y;
+      } else if (delta < -10) {
+        setFiltersHidden(false);
+        lastY = y;
+      }
+    }
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
   }, []);
   const roster = new Map(data.occupants.map(p => [p.id, p]));
   const pool = ballot.order.map(id => roster.get(id)!).filter(p => p && eligible(p, category.nominee_pool));
@@ -150,7 +171,8 @@ export function Picker({ data, ballot, categories, editing, back, choose, advanc
       </div>
     </div>
     {pool.length ? <>
-      <div className="filters">
+      <div ref={filtersRef} className={"filters" + (filtersHidden ? " hidden" : "")}
+        onFocusCapture={() => setFiltersHidden(false)}>
         <SearchBox key={searchKey} value={filter.query} change={query => {
           setFilter({ ...filter, query });
         }} />
