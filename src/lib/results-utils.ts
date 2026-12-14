@@ -1,4 +1,10 @@
-import type { AdminResultsPayload, CategoryResult, NomineeTally } from "./types";
+import type { AdminResultsPayload, CategoryResult, NomineeTally, ScoringMode } from "./types";
+
+export function scoring(mode: ScoringMode) {
+  return mode === "weighted_2_1"
+    ? { weighted: true, unit: "pts", label: "Weighted: 2 pts / 1 pt" }
+    : { weighted: false, unit: "votes", label: "Normalized: 1st choice only" };
+}
 
 export const percent = (votes: number, total: number) => total ? (100 * votes / total).toFixed(1) + "%" : "—";
 export const timestamp = (iso: string) => new Date(iso).toLocaleString(undefined, {
@@ -9,7 +15,8 @@ export function consistent(result: CategoryResult) {
   return new Set(rows.map(r => r.occupant_id)).size === rows.length &&
     rows.every(r => r.full_name !== "Removed Occupant" && Number.isInteger(r.votes) && r.votes >= 0 &&
       r.rank === (r.votes ? 1 + rows.filter(o => o.votes > r.votes).length : null)) &&
-    rows.reduce((sum, r) => sum + r.votes, 0) === result.total_votes;
+    rows.reduce((sum, r) => sum + r.votes, 0) === result.total_votes &&
+    result.breakdown.reduce((sum, r) => sum + r.votes, 0) === result.total_votes;
 }
 export function slicesFor(rows: NomineeTally[]) {
   const positive = rows.filter(row => row.votes > 0);
@@ -38,12 +45,15 @@ function csvField(value: unknown) {
   return '"' + prefix + text.replaceAll('"', '""') + '"';
 }
 export function resultsCSV(snapshot: AdminResultsPayload) {
+  const { weighted } = scoring(snapshot.scoring_mode);
   const rows: unknown[][] = [["category_id", "category_title", "active", "voter_eligibility", "nominee_id",
-    "full_name", "nickname", "room", "rank", "tied", "votes", "category_votes", "percent"]];
+    "full_name", "nickname", "room", "rank", "tied",
+    ...(weighted ? ["first_choice_votes", "second_choice_votes", "points", "category_points"] : ["votes", "category_votes"]), "percent"]];
   for (const { category: c, total_votes, all_nominees } of snapshot.categories) {
     for (const p of all_nominees.length ? all_nominees : [null]) {
       rows.push([c.id, c.title, c.is_active, c.voter_eligibility, p?.occupant_id, p?.full_name,
-        p?.nickname, p?.room_no, p?.rank, p?.tied, p?.votes ?? 0, total_votes,
+        p?.nickname, p?.room_no, p?.rank, p?.tied,
+        ...(weighted ? [p?.first_choice_votes ?? 0, p?.second_choice_votes ?? 0] : []), p?.votes ?? 0, total_votes,
         p && total_votes ? (p.votes * 100 / total_votes).toFixed(1) : ""]);
     }
   }

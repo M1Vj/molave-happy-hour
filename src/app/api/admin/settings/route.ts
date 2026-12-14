@@ -12,6 +12,7 @@ const settingsPatchSchema = z.object({
   disclaimer: z.string().trim().max(500).optional(),
   is_open: z.boolean().optional(),
   allow_multiple_submissions: z.boolean().optional(),
+  enable_second_choice: z.boolean().optional(),
   rooms: z.array(z.string().trim().min(1).max(20)).min(1).max(50).optional(),
 });
 

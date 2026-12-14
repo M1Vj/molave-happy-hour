@@ -34,7 +34,19 @@ export function labelsFor<T extends Identity>(people: T[]) {
 }
 
 export type Profile = { room: string; role: OccupantRole };
-export type Ballot = Profile & { order: string[]; answers: Record<string, string>; step: string };
+export type Answer = { first: string; second?: string | null };
+export type Ballot = Profile & { order: string[]; answers: Record<string, Answer>; step: string };
+
+export function toggleChoice(answer: Answer | undefined, id: string): Answer | undefined {
+  if (!answer) return { first: id };
+  if (answer.first === id) return answer.second ? { first: answer.second } : undefined;
+  if (answer.second === id) return { first: answer.first };
+  return { first: answer.first, second: id };
+}
+
+export function voteFor(category_id: string, answer: Answer, weighted: boolean) {
+  return { category_id, occupant_id: answer.first, second_occupant_id: weighted ? answer.second ?? null : null };
+}
 export function shuffled(ids: string[]) {
   const copy = [...ids];
   for (let i = copy.length - 1; i > 0; i--) {
@@ -47,10 +59,15 @@ export function reconcile(data: PublicSurveyData, ballot: Ballot): Ballot {
   const ids = new Set(data.occupants.filter(p => p.is_active).map(p => p.id));
   const order = ballot.order.filter(id => ids.delete(id)).concat(shuffled([...ids]));
   const categories = awards(data.categories, ballot.role);
-  const answers: Record<string, string> = {};
+  const answers: Ballot["answers"] = {};
   for (const c of categories) {
-    const p = data.occupants.find(person => person.id === ballot.answers[c.id]);
-    if (p && eligible(p, c.nominee_pool)) answers[c.id] = p.id;
+    const answer = ballot.answers[c.id];
+    if (!answer) continue;
+    const { first, second } = answer;
+    const valid = (id: string) => data.occupants.some(p => p.id === id && eligible(p, c.nominee_pool));
+    if (!valid(first)) continue;
+    answers[c.id] = data.settings.enable_second_choice && second && second !== first && valid(second)
+      ? { first, second } : { first };
   }
   const missing = categories.find(c => !answers[c.id]);
   const step = categories.some(c => c.id === ballot.step) ? ballot.step : missing?.id || "review";
@@ -60,22 +77,31 @@ export function reconcile(data: PublicSurveyData, ballot: Ballot): Ballot {
 const day = 86400000;
 export function encodeDraft(data: PublicSurveyData, ballot: Ballot) {
   const { room, role, answers, step, order } = ballot;
-  return JSON.stringify({ version: 1, run: data.settings.run_id, revision: data.settings.updated_at,
+  return JSON.stringify({ version: 2, run: data.settings.run_id, revision: data.settings.updated_at,
     expires: Date.now() + day, room, role, answers, step, order });
 }
 export function decodeDraft(data: PublicSurveyData, raw: string) {
   try {
     const d = JSON.parse(raw);
-    if (d.version !== 1 || d.run !== data.settings.run_id || !Number.isFinite(d.expires) ||
+    if (![1, 2].includes(d.version) || d.run !== data.settings.run_id || !Number.isFinite(d.expires) ||
         d.expires <= Date.now() || d.expires > Date.now() + day || !data.settings.rooms.includes(d.room) ||
         !["freshman", "bigbrod"].includes(d.role) || typeof d.step !== "string" ||
         !Array.isArray(d.order) || !d.order.every((id: unknown) => typeof id === "string") ||
-        !d.answers || typeof d.answers !== "object" || Array.isArray(d.answers) ||
-        !Object.values(d.answers).every(id => typeof id === "string")) return null;
-    const { room, role, answers, step, order } = d;
+        !d.answers || typeof d.answers !== "object" || Array.isArray(d.answers)) return null;
+    const { room, role, step, order } = d;
+    const answers: Ballot["answers"] = {};
+    for (const [id, value] of Object.entries<unknown>(d.answers)) {
+      if (d.version === 1 && typeof value === "string") answers[id] = { first: value };
+      else if (d.version === 2 && value && typeof value === "object" &&
+          "first" in value && typeof value.first === "string") {
+        const second = "second" in value && typeof value.second === "string" ? value.second : null;
+        answers[id] = { first: value.first, second };
+      } else return null;
+    }
     const ballot = reconcile(data, { room, role, answers, step, order });
     const removed = Object.keys(answers).length - Object.keys(ballot.answers).length;
     if (removed) ballot.step = awards(data.categories, role).find(c => !ballot.answers[c.id])?.id || "review";
-    return { ballot, removed };
+    const removedSeconds = Object.entries(answers).filter(([id, a]) => a.second && !ballot.answers[id]?.second).length;
+    return { ballot, removed, removedSeconds };
   } catch { return null; }
 }

@@ -49,6 +49,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: delErr.message }, { status: 500 });
   }
 
+  await supabase
+    .from("email_verifications")
+    .delete()
+    .neq("id", "00000000-0000-0000-0000-000000000000");
+
   // Rotate run_id so any cached drafts on voter devices cleanly invalidate
   const newRunId = crypto.randomUUID();
   const { data: updatedSettings, error: updErr } = await supabase

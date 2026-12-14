@@ -45,7 +45,8 @@ export function Loading() {
     <div /><div /><div /><div /></div>;
 }
 export class RequestError extends Error {
-  constructor(public status: number, message: string, public hasVotes = false) { super(message); }
+  constructor(public status: number, message: string, public hasVotes = false,
+    public details?: { retry_after_seconds?: number; submission_id?: string; submitted_at?: string }) { super(message); }
 }
 export async function request<T>(url: string, method = "GET", body?: unknown): Promise<T> {
   const response = await fetch(url, { method, cache: "no-store",
@@ -53,7 +54,7 @@ export async function request<T>(url: string, method = "GET", body?: unknown): P
   const result = await response.json().catch(() => null);
   if (response.status === 401 && url.startsWith("/api/admin/") && url !== "/api/admin/auth")
     window.dispatchEvent(new Event("session-expired"));
-  if (!response.ok || !result) throw new RequestError(response.status, result?.error || "Check your connection and try again.", result?.has_votes);
+  if (!response.ok || !result) throw new RequestError(response.status, result?.error || "Check your connection and try again.", result?.has_votes, result);
   return result;
 }
 export function message(e: unknown) {

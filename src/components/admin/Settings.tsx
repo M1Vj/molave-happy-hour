@@ -69,7 +69,9 @@ export function Settings({ data, people, refresh, dirty, showMissing }: Workspac
   async function patch(fields: Partial<SurveySettings>) {
     setNote("");
     await request("/api/admin/settings", "PATCH", fields);
-    setDraft(null); setRoomText(null);
+    if (fields.enable_second_choice === undefined) {
+      setDraft(null); setRoomText(null);
+    }
     await refresh();
     setNote("Settings saved.");
   }
@@ -85,7 +87,7 @@ export function Settings({ data, people, refresh, dirty, showMissing }: Workspac
         if (!form.title.trim() || !form.semester_label.trim()) throw new RequestError(400, "Enter the title and semester.");
         if (active.some(p => !rooms.includes(p.room_no))) throw new RequestError(400, "Keep every room used by active occupants.");
         await patch({ title: form.title, semester_label: form.semester_label, welcome_message: form.welcome_message,
-          disclaimer: form.disclaimer, ...(!s.is_open && { rooms, allow_multiple_submissions: form.allow_multiple_submissions }) });
+          disclaimer: form.disclaimer, ...(!s.is_open && { rooms }) });
       });
     }}>
       <h2>Event details</h2>
@@ -95,16 +97,30 @@ export function Settings({ data, people, refresh, dirty, showMissing }: Workspac
       <label>Disclaimer<textarea maxLength={500} value={form.disclaimer} onChange={e => update({ disclaimer: e.target.value })} /></label>
       <label>Rooms, separated by commas<input required disabled={s.is_open} value={roomText ?? s.rooms.join(", ")}
         onChange={e => { setRoomText(e.target.value); setNote(""); }} /></label>
-      <label className="check"><input type="checkbox" disabled={s.is_open} checked={form.allow_multiple_submissions}
-        onChange={e => update({ allow_multiple_submissions: e.target.checked })} />Allow multiple submissions from this browser</label>
-      <small>Browser checks can’t verify identity. {form.allow_multiple_submissions ?
-        "The receipt will offer another ballot." : "The receipt ends voting on this browser."}
-        {s.is_open && " Close voting to change rooms or this policy."}</small>
+      {s.is_open && <small>Close voting to change rooms.</small>}
       <button className="primary start" disabled={!changed || busy}>{busy ? "Saving…" : "Save settings"}</button>
     </form>
     <ErrorBox>{error}</ErrorBox>{note && <p role="status">{note}</p>}
     <section className="panel stack">
       <h2>Voting · {s.is_open ? "Open" : "Closed"}</h2>
+      <div className="stack tight">
+        <label className="check">
+          <input type="checkbox" role="switch" checked={s.enable_second_choice} disabled={busy}
+            aria-describedby="scoring-help" onChange={e => {
+              const enabled = e.currentTarget.checked;
+              void run(() => patch({ enable_second_choice: enabled }));
+            }} />
+          <strong>2-choice weighted voting</strong>
+        </label>
+        <small id="scoring-help">When enabled, voters can choose up to 2 nominees. The first earns 2 points and
+          the optional second earns 1 point. When disabled, voters choose one nominee and results count only
+          first choices, one vote each. Second choices stay on file and count again if you re-enable weighting.</small>
+      </div>
+      <div className="stack tight">
+        <strong>One ballot per verified email</strong>
+        <small>Voters verify their email with a six-digit code. The database blocks repeat ballots for that address.
+          Each voter automatically gets an email receipt with their selections.</small>
+      </div>
       <p>Freshman · {freshman} awards<br />Bigbrod · {bigbrod} awards</p>
       {(!freshman || !bigbrod) && <ErrorBox>Each role needs at least one award.</ErrorBox>}
       {empty.length > 0 && <ErrorBox>No eligible nominees for {empty.map(c => c.title).join(", ")}.</ErrorBox>}

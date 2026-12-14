@@ -1,6 +1,7 @@
 export type OccupantRole = "freshman" | "bigbrod";
 export type VoterEligibility = "all" | "non_freshman" | "freshman";
 export type NomineePool = "all" | "freshman" | "bigbrod";
+export type ScoringMode = "weighted_2_1" | "first_choice_only";
 
 export interface SurveySettings {
   id: number;
@@ -11,6 +12,7 @@ export interface SurveySettings {
   disclaimer: string;
   is_open: boolean;
   allow_multiple_submissions: boolean;
+  enable_second_choice: boolean;
   rooms: string[];
   updated_at: string;
 }
@@ -55,17 +57,20 @@ export interface NomineeTally {
   role: OccupantRole;
   photo_url: string | null;
   is_active: boolean;
-  votes: number;
+  votes: number; // Effective score: weighted points (2*first + 1*second) when enabled, or 1st-choice votes when normalized
+  first_choice_votes: number;
+  second_choice_votes: number;
   percentage: number | null;
 }
 
 export interface CategoryResult {
   category: Category;
-  total_votes: number;
+  total_votes: number; // Total effective points (weighted) or total 1st-choice votes (normalized)
+  ballot_count: number; // Number of ballots with a 1st choice in this category
   eligible_nominee_count: number;
   top_three: NomineeTally[];
-  breakdown: NomineeTally[]; // Positive-vote nominees in ranked order
-  all_nominees: NomineeTally[]; // Positive-vote + eligible zero-vote nominees
+  breakdown: NomineeTally[]; // Positive-score nominees in ranked order
+  all_nominees: NomineeTally[]; // Positive-score + eligible zero-score nominees
 }
 
 export interface RoomParticipation {
@@ -83,6 +88,7 @@ export interface RoleParticipation {
 
 export interface AdminResultsPayload {
   generated_at: string;
+  scoring_mode: ScoringMode;
   settings: SurveySettings;
   summary: {
     total_submissions: number;

@@ -1,26 +1,28 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { awards, eligible, natural, roles, type Ballot, type Profile as Details } from "@/lib/ballot-utils";
 import type { OccupantRole, PublicSurveyData } from "@/lib/types";
 import { ErrorBox } from "../shared";
 
-export function Profile({ data, ballot, saving, submit, cancel, retry }: {
-  data: PublicSurveyData; ballot: Ballot | null; saving: boolean;
+export function Profile({ data, ballot, saving, submit, cancel, retry, signingOut }: {
+  data: PublicSurveyData; ballot: Ballot | null; saving: boolean; signingOut: boolean;
   submit: (profile: Details, save: boolean) => void; cancel?: () => void; retry: () => void;
 }) {
   const [room, setRoom] = useState(ballot?.room || "");
   const [role, setRole] = useState<OccupantRole | "">(ballot?.role || "");
   const [save, setSave] = useState(saving);
   const [validate, setValidate] = useState(false);
+  const rules = useRef<HTMLDialogElement>(null);
   const categories = awards(data.categories, role);
   const validRoom = data.settings.rooms.includes(room);
   const empty = categories.find(c => !data.occupants.some(p => eligible(p, c.nominee_pool)));
   const invalid = role && (!categories.length || empty);
-  return <form className="stack" noValidate onSubmit={e => {
+  return <form className="stack" inert={signingOut} noValidate onSubmit={e => {
     e.preventDefault();
     if (!validRoom || !role || invalid) {
       setValidate(true);
       requestAnimationFrame(() => document.querySelector<HTMLElement>("#profile-errors")?.focus());
-    } else submit({ room, role }, save);
+    } else if (rules.current) rules.current.showModal();
+    else submit({ room, role }, save);
   }}>
     {(invalid || (validate && (!validRoom || !role))) && <div tabIndex={-1} id="profile-errors">
       <ErrorBox><div className="stack tight">
@@ -48,5 +50,24 @@ export function Profile({ data, ballot, saving, submit, cancel, retry }: {
       <button className="primary">{cancel ? "Save changes" : "Start voting"}</button>
       {cancel && <button type="button" onClick={cancel}>Cancel</button>}
     </div>
+    {data.settings.enable_second_choice && !ballot && <dialog className="voting-rules" ref={rules}
+      aria-labelledby="rules-title" aria-describedby="rules-help">
+      <div className="stack">
+        <h2 id="rules-title">Voting rules: up to 2 choices</h2>
+        <div className="stack tight" id="rules-help">
+          <p><span className="choice-badge">1st choice · 2 points</span> Required</p>
+          <p><span className="choice-badge second">2nd choice · 1 point</span> Optional</p>
+          <p>You can vote for just 1 person, or tap a 2nd person to give them 1 point.</p>
+          <small>Tap a selected person again to deselect.</small>
+        </div>
+        <div className="stack tight">
+          <button type="button" className="primary" onClick={() => {
+            rules.current?.close();
+            if (role) submit({ room, role }, save);
+          }}>Got it, start voting</button>
+          <button type="button" className="plain" onClick={() => rules.current?.close()}>Back</button>
+        </div>
+      </div>
+    </dialog>}
   </form>;
 }

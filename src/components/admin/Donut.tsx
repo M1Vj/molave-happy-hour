@@ -34,7 +34,7 @@ function arc(start: number, end: number, radius: number) {
     "L", point(inner, end), "A", inner, inner, 0, large, 0, point(inner, start), "Z"].join(" ");
 }
 
-export function Donut({ result, expand }: { result: CategoryResult; expand: () => void }) {
+export function Donut({ result, unit, expand }: { result: CategoryResult; unit: string; expand: () => void }) {
   const prefix = "fill" + useId().replace(/[^a-z0-9_-]/gi, "") + "-";
   const [pin, setPin] = useState("");
   const [hover, setHover] = useState("");
@@ -66,7 +66,7 @@ export function Donut({ result, expand }: { result: CategoryResult; expand: () =
           </g>;
         })}
       </svg>
-      <div><strong>{total}</strong><small>votes</small></div>
+      <div><strong>{total}</strong><small>{unit}</small></div>
     </div>
     <div className="legend">{slices.map((s, i) => <button key={s.key}
       aria-pressed={s.key === pin} data-active={s === active}
@@ -74,10 +74,10 @@ export function Donut({ result, expand }: { result: CategoryResult; expand: () =
       onBlur={() => setHover("")} onClick={() => toggle(s)}>
       <span className="counter">{i + 1}</span>
       <svg width="18" height="18" aria-hidden><rect x=".5" y=".5" width="17" height="17" stroke="#111" fill={"url(#" + prefix + s.pattern + ")"} /></svg>
-      <span>{s.name}</span><b>{s.votes}</b><span>{percent(s.votes, total)}</span>
+      <span>{s.name}</span><b>{s.votes} {unit}</b><span>{percent(s.votes, total)}</span>
     </button>)}</div>
     <div className="callout" role="status">{active && <>{active.name}
       {active.members.length === 1 && " · Room " + active.members[0].room_no}
-      {" · "}{active.votes} of {total} votes ({percent(active.votes, total)})</>}</div>
+      {" · "}{active.votes} of {total} {unit} ({percent(active.votes, total)})</>}</div>
   </div>;
 }

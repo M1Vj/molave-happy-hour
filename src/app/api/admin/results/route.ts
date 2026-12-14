@@ -43,7 +43,9 @@ export async function GET() {
           .from("submissions")
           .select("id, room_no, voter_role, created_at")
           .order("created_at", { ascending: false }),
-        supabase.from("votes").select("category_id, occupant_id, submission_id"),
+        supabase
+          .from("votes")
+          .select("category_id, occupant_id, submission_id, choice_rank"),
       ]);
 
     if (settingsRes.error) throw settingsRes.error;
@@ -53,38 +55,73 @@ export async function GET() {
     if (votesRes.error) throw votesRes.error;
 
     const settings = settingsRes.data;
+    const weighted = Boolean(settings.enable_second_choice);
+    const scoring_mode = weighted ? "weighted_2_1" : "first_choice_only";
+
     const categories: Category[] = categoriesRes.data ?? [];
     const occupants: Occupant[] = occupantsRes.data ?? [];
     const submissions = submissionsRes.data ?? [];
-    const votes = votesRes.data ?? [];
+    const allVotes = votesRes.data ?? [];
 
     const occupantMap = new Map<string, Occupant>(occupants.map((o) => [o.id, o]));
     const activeOccupants = occupants.filter((o) => o.is_active);
 
-    const votesByCategory = new Map<string, Map<string, number>>();
-    for (const v of votes) {
-      let inner = votesByCategory.get(v.category_id);
-      if (!inner) {
-        inner = new Map<string, number>();
-        votesByCategory.set(v.category_id, inner);
+    // Group votes per category -> occupant with first/second counts
+    // When enable_second_choice is FALSE, normalize scoring strictly to 1st choice only (1 pt each, 2nd choice removed).
+    const tallyByCategory = new Map<
+      string,
+      Map<string, { score: number; first: number; second: number }>
+    >();
+    const ballotsByCategory = new Map<string, Set<string>>();
+
+    let totalEffectiveVotesCast = 0;
+
+    for (const v of allVotes) {
+      const rank = v.choice_rank === 2 ? 2 : 1;
+      if (rank === 1) {
+        let ballotSet = ballotsByCategory.get(v.category_id);
+        if (!ballotSet) {
+          ballotSet = new Set<string>();
+          ballotsByCategory.set(v.category_id, ballotSet);
+        }
+        ballotSet.add(v.submission_id);
       }
-      inner.set(v.occupant_id, (inner.get(v.occupant_id) ?? 0) + 1);
+      if (!weighted && rank === 2) {
+        // Normalized mode: exclude all 2nd-choice scores
+        continue;
+      }
+
+      const points = weighted ? (rank === 1 ? 2 : 1) : 1;
+      totalEffectiveVotesCast += points;
+
+      let inner = tallyByCategory.get(v.category_id);
+      if (!inner) {
+        inner = new Map();
+        tallyByCategory.set(v.category_id, inner);
+      }
+      const cur = inner.get(v.occupant_id) ?? { score: 0, first: 0, second: 0 };
+      cur.score += points;
+      if (rank === 1) cur.first += 1;
+      else cur.second += 1;
+      inner.set(v.occupant_id, cur);
     }
 
     const categoryResults: CategoryResult[] = categories.map((category) => {
-      const tallyMap = votesByCategory.get(category.id) ?? new Map<string, number>();
-      let totalVotes = 0;
-      for (const count of tallyMap.values()) totalVotes += count;
+      const tallyMap = tallyByCategory.get(category.id) ?? new Map();
+      let totalScore = 0;
+      for (const entry of tallyMap.values()) totalScore += entry.score;
 
       const positiveEntries = Array.from(tallyMap.entries())
-        .filter(([, count]) => count > 0)
-        .map(([occupantId, count]) => ({
+        .filter(([, entry]) => entry.score > 0)
+        .map(([occupantId, entry]) => ({
           occupant: occupantMap.get(occupantId),
           occupantId,
-          count,
+          score: entry.score,
+          first: entry.first,
+          second: entry.second,
         }))
         .sort((a, b) => {
-          if (b.count !== a.count) return b.count - a.count;
+          if (b.score !== a.score) return b.score - a.score;
           const nameA = a.occupant?.nickname || a.occupant?.full_name || "";
           const nameB = b.occupant?.nickname || b.occupant?.full_name || "";
           const nameCmp = nameA.localeCompare(nameB);
@@ -98,23 +135,21 @@ export async function GET() {
           return a.occupantId.localeCompare(b.occupantId);
         });
 
-      // Count frequency of each vote total for tie detection
-      const countFreq = new Map<number, number>();
+      const scoreFreq = new Map<number, number>();
       for (const e of positiveEntries) {
-        countFreq.set(e.count, (countFreq.get(e.count) ?? 0) + 1);
+        scoreFreq.set(e.score, (scoreFreq.get(e.score) ?? 0) + 1);
       }
 
-      // Standard competition ranking: Rank = 1 + number of nominees with strictly more votes
       let currentRank = 0;
-      let prevVotes = -1;
+      let prevScore = -1;
       const breakdown: NomineeTally[] = positiveEntries.map((entry, idx) => {
-        if (entry.count !== prevVotes) {
+        if (entry.score !== prevScore) {
           currentRank = idx + 1;
-          prevVotes = entry.count;
+          prevScore = entry.score;
         }
         return {
           rank: currentRank,
-          tied: (countFreq.get(entry.count) ?? 0) > 1,
+          tied: (scoreFreq.get(entry.score) ?? 0) > 1,
           occupant_id: entry.occupantId,
           full_name: entry.occupant?.full_name ?? "Removed Occupant",
           nickname: entry.occupant?.nickname ?? null,
@@ -122,9 +157,11 @@ export async function GET() {
           role: entry.occupant?.role ?? "freshman",
           photo_url: entry.occupant?.photo_url ?? null,
           is_active: entry.occupant?.is_active ?? false,
-          votes: entry.count,
+          votes: entry.score,
+          first_choice_votes: entry.first,
+          second_choice_votes: weighted ? entry.second : 0,
           percentage:
-            totalVotes > 0 ? Math.round((entry.count / totalVotes) * 1000) / 10 : null,
+            totalScore > 0 ? Math.round((entry.score / totalScore) * 1000) / 10 : null,
         };
       });
 
@@ -151,12 +188,15 @@ export async function GET() {
           photo_url: o.photo_url,
           is_active: o.is_active,
           votes: 0,
-          percentage: totalVotes > 0 ? 0 : null,
+          first_choice_votes: 0,
+          second_choice_votes: 0,
+          percentage: totalScore > 0 ? 0 : null,
         }));
 
       return {
         category,
-        total_votes: totalVotes,
+        total_votes: totalScore,
+        ballot_count: ballotsByCategory.get(category.id)?.size ?? 0,
         eligible_nominee_count: eligiblePool.length,
         top_three: breakdown.filter((b) => b.rank !== null && b.rank <= 3),
         breakdown,
@@ -225,17 +265,19 @@ export async function GET() {
       ).length;
       eligibleTotal += eligible;
     }
+    const firstChoiceCount = allVotes.filter((v) => v.choice_rank !== 2).length;
     const avgCompletionRate =
       eligibleTotal > 0
-        ? Math.min(100, Math.round((votes.length / eligibleTotal) * 1000) / 10)
+        ? Math.min(100, Math.round((firstChoiceCount / eligibleTotal) * 1000) / 10)
         : 0;
 
     const payload: AdminResultsPayload = {
       generated_at: new Date().toISOString(),
+      scoring_mode,
       settings,
       summary: {
         total_submissions: totalSubmissions,
-        total_votes_cast: votes.length,
+        total_votes_cast: totalEffectiveVotesCast,
         rooms_reporting: roomsReporting,
         total_rooms: configuredRooms.length,
         active_categories: activeCategories.length,

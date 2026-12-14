@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
 import { Download, Printer, RefreshCw } from "lucide-react";
 import { natural, voters } from "@/lib/ballot-utils";
-import { consistent, percent, resultsCSV, timestamp } from "@/lib/results-utils";
-import type { AdminResultsPayload, CategoryResult } from "@/lib/types";
+import { consistent, percent, resultsCSV, scoring, timestamp } from "@/lib/results-utils";
+import type { AdminResultsPayload, CategoryResult, NomineeTally, ScoringMode } from "@/lib/types";
 import { ErrorBox, Identity } from "../shared";
 import { Donut } from "./Donut";
 
@@ -40,7 +40,11 @@ function Participation({ data }: { data: AdminResultsPayload }) {
     </table>
   </section>;
 }
-function AwardPanel({ result, number }: { result: CategoryResult; number: number }) {
+function Breakdown({ person }: { person: NomineeTally }) {
+  return <small>{person.first_choice_votes}×1st · {person.second_choice_votes}×2nd</small>;
+}
+function AwardPanel({ result, number, mode }: { result: CategoryResult; number: number; mode: ScoringMode }) {
+  const { weighted, unit } = scoring(mode);
   const { category: c, total_votes: total, all_nominees: rows } = result;
   const details = useRef<HTMLDetailsElement>(null);
   return <section className="panel stack award">
@@ -48,7 +52,7 @@ function AwardPanel({ result, number }: { result: CategoryResult; number: number
       <span className="counter">{String(number).padStart(2, "0")}</span>
       <div><h2 tabIndex={-1} id={"award-" + c.id}>{c.title}</h2>
         {c.description && <p>{c.description}</p>}
-        <small>{c.voter_eligibility === "all" ? "All voters" : voters[c.voter_eligibility] + " voters"} · {total} {total === 1 ? "vote" : "votes"}</small>
+        <small>{c.voter_eligibility === "all" ? "All voters" : voters[c.voter_eligibility] + " voters"} · {total} {unit}</small>
       </div>{!c.is_active && <span className="tag">Inactive</span>}
     </header>
     {!consistent(result) && <ErrorBox>These counts need review. The certificate has been withheld.</ErrorBox>}
@@ -56,21 +60,24 @@ function AwardPanel({ result, number }: { result: CategoryResult; number: number
       <div><h3>Top 3 Leaderboard</h3>
         <ol className="rows">{result.top_three.map(p => <li key={p.occupant_id} className="leader">
           <span className={"rank counter rank-" + p.rank}>{p.rank}</span>
-          <Identity person={p} size={44} />
+          <div><Identity person={p} size={44} />
+            {weighted && <Breakdown person={p} />}</div>
           {p.tied && <small className="tag">Tied</small>}
-          <span className="numbers"><b>{p.votes}</b><small>{percent(p.votes, total)}</small></span>
+          <span className="numbers"><b>{p.votes} {unit}</b><small>{percent(p.votes, total)}</small></span>
         </li>)}</ol>
       </div>
-      <Donut result={result} expand={() => { details.current!.open = true; }} />
-    </div> : <p>No votes yet</p>}
+      <Donut result={result} unit={unit} expand={() => { details.current!.open = true; }} />
+    </div> : <p>No {unit} yet</p>}
     <details ref={details}>
       <summary>All nominees ({rows.length})</summary>
       <table className="nominees"><caption className="sr">{c.title} · All nominees</caption>
         <thead><tr><th>Rank</th><th>Name<span className="mobile"> / Room</span></th><th className="wide">Room</th>
-          <th>Votes<span className="mobile"> / %</span></th><th className="wide">%</th></tr></thead>
+          {weighted && <><th>1st</th><th>2nd</th></>}
+          <th>{weighted ? "Points" : "Votes"}<span className="mobile"> / %</span></th><th className="wide">%</th></tr></thead>
         <tbody>{rows.map(p => <tr key={p.occupant_id}>
           <td>{p.rank ?? "—"} {p.tied && "Tied"}</td><th scope="row">{p.full_name}{p.nickname && " (" + p.nickname + ")"}
             <small className="mobile">Room {p.room_no}</small></th><td className="wide">{p.room_no}</td>
+          {weighted && <><td>{p.first_choice_votes}</td><td>{p.second_choice_votes}</td></>}
           <td>{p.votes}<small className="mobile">{percent(p.votes, total)}</small></td><td className="wide">{percent(p.votes, total)}</td>
         </tr>)}</tbody>
       </table>
@@ -80,19 +87,22 @@ function AwardPanel({ result, number }: { result: CategoryResult; number: number
 }
 
 export function Winners({ data, back }: { data: AdminResultsPayload; back: () => void }) {
+  const { weighted, unit, label } = scoring(data.scoring_mode);
   return <main className="sheet stack" id="main">
     <div className="between"><button onClick={back}>Back to results</button>
       <button className="primary" onClick={() => window.print()}><Printer />Print</button></div>
     <table><thead><tr><th colSpan={2}>
       <h1>{data.settings.title}</h1>
       <h2>Winners sheet {data.settings.is_open && "· Provisional"}</h2>
+      <p>{label}</p>
       <p>{data.settings.semester_label} · {timestamp(data.generated_at)}</p>
     </th></tr><tr><th>Award</th><th>Winner</th></tr></thead>
       <tbody>{data.categories.filter(r => r.category.is_active).map(r => {
         const winners = r.all_nominees.filter(p => p.rank === 1);
         return <tr key={r.category.id}><th scope="row">{r.category.title}</th>
           <td>{!consistent(r) ? "Withheld pending review" : !winners.length ? "No winner yet" :
-            winners.map(p => <div key={p.occupant_id}><strong>{p.full_name}</strong> · Room {p.room_no} · {p.votes} {p.votes === 1 ? "vote" : "votes"}{p.tied && " · Tied"}</div>)}</td>
+            winners.map(p => <div key={p.occupant_id}><strong>{p.full_name}</strong> · Room {p.room_no} · {p.votes} {unit}{p.tied && " · Tied"}
+              {weighted && <Breakdown person={p} />}</div>)}</td>
         </tr>;
       })}</tbody>
     </table>
@@ -106,7 +116,10 @@ export function Results({ data, refresh, busy, preview, stale }: {
   const target = data.categories.some(r => r.category.id === jump) ? jump : data.categories[0]?.category.id;
   return <div className="stack">
     <div className="between wrap">
-      <div><h1>Results</h1><small>{stale ? "Showing results from " : "Updated "}{timestamp(data.generated_at)}</small></div>
+      <div className="stack tight">
+        <div className="row wrap"><h1>Results</h1><span className="tag">{scoring(data.scoring_mode).label}</span></div>
+        <small>{stale ? "Showing results from " : "Updated "}{timestamp(data.generated_at)}</small>
+      </div>
       <div className="actions">
         <button onClick={refresh} disabled={busy}><RefreshCw />{busy ? "Refreshing…" : "Refresh"}</button>
         <Export data={data} /><button className="primary" onClick={preview}>Winners Sheet</button>
@@ -122,6 +135,6 @@ export function Results({ data, refresh, busy, preview, stale }: {
         {data.categories.map(({ category: c }) => <option key={c.id} value={c.id}>{c.title}</option>)}
       </select></label><button>Go</button>
     </form> : <p>No categories yet. Add an award in Categories.</p>}
-    {data.categories.map((result, i) => <AwardPanel key={result.category.id} result={result} number={i + 1} />)}
+    {data.categories.map((result, i) => <AwardPanel key={result.category.id} result={result} number={i + 1} mode={data.scoring_mode} />)}
   </div>;
 }
